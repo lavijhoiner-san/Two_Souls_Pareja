@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Two Souls, One Line</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: none; /* Immersive pure cinema experience */
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      margin: auto;
+      display: block;
+
+      width: min(100vw, 56.25vh);
+      height: min(100vh, 177.777vw);
+
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      background-color: #000000;
+    }
+
+    .social-links {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 110;
+      display: flex;
+      gap: 7px;
+    }
+
+    .social-links a {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 12px;
+      border: 1px solid rgba(255, 45, 85, 0.25);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+      color: #ff2d55;
+      text-decoration: none;
+      font-family: cursive;
+      font-size: 18px;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    }
+
+    .social-links svg {
+      width: 17px;
+      height: 17px;
+      flex: none;
+    }
+
+    @media (max-width: 480px) {
+      .social-links {
+        left: 50%;
+        right: auto;
+        bottom: 10px;
+        transform: translateX(-50%);
+      }
+
+      .social-links a {
+        padding: 6px 8px;
+        font-size: 14px;
+      }
+    
+  
+      #stage {
+        display: block;
+        width: auto;
+        height: 100vh;
+        max-width: 100vw;
+        aspect-ratio: 9 / 16;
+        background-color: #000000;
+      }
+
+    }
+  </style>
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="1080" height="1920"></canvas>
+    
+    <div class="social-links" aria-label="Redes sociales">
+      <a href="https://www.instagram.com/jhoinerlavi/"
+        target="_blank" rel="noopener noreferrer" aria-label="Instagram">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+            aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="5"></rect>
+          <circle cx="12" cy="12" r="4"></circle>
+          <circle cx="17.5" cy="6.5" r="0.7" fill="currentColor"></circle>
+        </svg>
+        <span>@jhoinerlavi</span>
+      </a>
+
+      <a href="https://www.tiktok.com/@jhoiner.lavi"
+        target="_blank" rel="noopener noreferrer" aria-label="TikTok">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M19.6 7.1a6.6 6.6 0 0 1-4-1.8v8.1a5.2 5.2 0 1 1-5.2-5.2c.4 0 .8 0 1.2.1v3a2.3 2.3 0 1 0 1.1 2V2.5h3a3.7 3.7 0 0 0 3.9 3.6v3z"></path>
+        </svg>
+        <span>@jhoiner.lavi</span>
+      </a>
+    </div>
+
+  <script src="strokes_data.js"></script>
+  <script>
+    (function () {
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+
+      const DURATION = 10.0; // 10.0 seconds per cycle
+      let startTime = null;
+
+      // Color constants
+      const COLOR_BRIGHT = '#FFE8FA';
+
+      // Precompute cumulative arc lengths
+      const strokes = STROKES_DATA.map(s => {
+        const pts = s.points;
+        const cumLens = [0];
+        let total = 0;
+        for (let i = 1; i < pts.length; i++) {
+          const dx = pts[i][0] - pts[i - 1][0];
+          const dy = pts[i][1] - pts[i - 1][1];
+          total += Math.hypot(dx, dy);
+          cumLens.push(total);
+        }
+        
+        // Determine whether this stroke belongs to female, male, or heart
+        const isHeart = s.name.includes('heart');
+        const isFemale = s.name.includes('female') || s.name.includes('light') || s.name.includes('conn_to_heart_w');
+        const baseHue = isHeart ? 335 : (isFemale ? 315 : 265);
+
+        return {
+          ...s,
+          cumLens,
+          totalLen: total,
+          isFemale,
+          isHeart,
+          baseHue
+        };
+      });
+
+      function easeInOut(t) {
+        t = Math.max(0, Math.min(1, t));
+        return t * t * (3.0 - 2.0 * t);
+      }
+
+      function getPartialStroke(s, t) {
+        if (t < s.start_time || s.totalLen === 0) return null;
+
+        let opacity = 1.0;
+        if (s.fade_start && t >= s.fade_start) {
+          if (t >= s.fade_end) return null;
+          opacity = 1.0 - (t - s.fade_start) / (s.fade_end - s.fade_start);
+        }
+
+        if (t >= s.end_time) {
+          return { pts: s.points, head: null, opacity };
+        }
+
+        const prog = easeInOut((t - s.start_time) / (s.end_time - s.start_time));
+        const targetDist = prog * s.totalLen;
+
+        let low = 0, high = s.cumLens.length - 1;
+        while (low < high) {
+          const mid = (low + high) >> 1;
+          if (s.cumLens[mid] < targetDist) low = mid + 1;
+          else high = mid;
+        }
+
+        const idx = low;
+        if (idx === 0) {
+          return { pts: [s.points[0]], head: s.points[0], opacity };
+        }
+
+        const d0 = s.cumLens[idx - 1];
+        const d1 = s.cumLens[idx];
+        const alpha = (targetDist - d0) / (d1 - d0 + 1e-6);
+
+        const pPrev = s.points[idx - 1];
+        const pCurr = s.points[idx];
+        const head = [
+          pPrev[0] + alpha * (pCurr[0] - pPrev[0]),
+          pPrev[1] + alpha * (pCurr[1] - pPrev[1])
+        ];
+
+        const pts = s.points.slice(0, idx);
+        pts.push(head);
+        return { pts, head, opacity };
+      }
+
+      // Dynamic color calculator: shifts colors after creation
+      function getStrokeColor(stroke, elapsed) {
+        let hueShift = 0;
+        let sat = 95;
+        let light = 65;
+
+        // "After creation there must show animation and changes colors"
+        if (elapsed >= 7.8) {
+          const tAfter = elapsed - 7.8;
+          // Smooth romantic chromatic drift
+          hueShift = Math.sin(tAfter * 1.5) * 60 + (tAfter * 25);
+          // Heart pulses brighter
+          if (stroke.isHeart) {
+            light = 70 + Math.sin(tAfter * 4.0) * 8;
+          }
+        }
+
+        const currentHue = (stroke.baseHue + hueShift + 360) % 360;
+        return `hsl(${currentHue.toFixed(1)}, ${sat}%, ${light.toFixed(1)}%)`;
+      }
+
+      function drawFrame(now) {
+        if (!startTime) startTime = now;
+        let elapsed = ((now - startTime) / 1000) % DURATION;
+
+        // Clear with pure black
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, 1080, 1920);
+
+        // Breathing glow pulse
+        let glowPulse = 1.0;
+        if (elapsed >= 8.5) {
+          const phase = (elapsed - 8.5) / 1.5;
+          glowPulse = 1.0 + 0.32 * Math.sin(2.0 * Math.PI * phase);
+        }
+
+        // Ripple boost
+        let rippleBoost = 0;
+        if (elapsed >= 7.9 && elapsed <= 8.6) {
+          const phase = (elapsed - 7.9) / 0.7;
+          rippleBoost = 0.50 * Math.sin(Math.PI * phase);
+        }
+
+        const activeStrokes = [];
+        const penTips = [];
+
+        for (let i = 0; i < strokes.length; i++) {
+          const res = getPartialStroke(strokes[i], elapsed);
+          if (res && res.pts.length >= 2) {
+            const color = getStrokeColor(strokes[i], elapsed);
+            activeStrokes.push({ stroke: strokes[i], color, ...res });
+          }
+          if (res && res.head) {
+            const color = getStrokeColor(strokes[i], elapsed);
+            penTips.push({ pt: res.head, color, opacity: res.opacity });
+          }
+        }
+
+        // --- LAYER 1: Broad Low-Opacity Neon Glow ---
+        ctx.save();
+        ctx.shadowBlur = 42 * glowPulse;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let j = 0; j < activeStrokes.length; j++) {
+          const item = activeStrokes[j];
+          ctx.strokeStyle = item.color;
+          ctx.shadowColor = item.color;
+          ctx.globalAlpha = 0.45 * item.opacity * glowPulse;
+
+          ctx.beginPath();
+          ctx.moveTo(item.pts[0][0], item.pts[0][1]);
+          for (let k = 1; k < item.pts.length; k++) {
+            ctx.lineTo(item.pts[k][0], item.pts[k][1]);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // --- LAYER 2: Medium Soft Neon Aura ---
+        ctx.save();
+        ctx.shadowBlur = 16 * glowPulse;
+        ctx.lineWidth = 2.8;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let j = 0; j < activeStrokes.length; j++) {
+          const item = activeStrokes[j];
+          ctx.strokeStyle = item.color;
+          ctx.shadowColor = item.color;
+          ctx.globalAlpha = (0.78 + rippleBoost) * item.opacity * glowPulse;
+
+          ctx.beginPath();
+          ctx.moveTo(item.pts[0][0], item.pts[0][1]);
+          for (let k = 1; k < item.pts.length; k++) {
+            ctx.lineTo(item.pts[k][0], item.pts[k][1]);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // --- LAYER 3: Sharp Crisp Foreground Line + White-Hot Core ---
+        ctx.save();
+        ctx.shadowBlur = 3;
+        ctx.shadowColor = COLOR_BRIGHT;
+        ctx.lineWidth = 2.0;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let j = 0; j < activeStrokes.length; j++) {
+          const item = activeStrokes[j];
+          ctx.strokeStyle = COLOR_BRIGHT;
+          ctx.globalAlpha = 0.95 * item.opacity;
+
+          ctx.beginPath();
+          ctx.moveTo(item.pts[0][0], item.pts[0][1]);
+          for (let k = 1; k < item.pts.length; k++) {
+            ctx.lineTo(item.pts[k][0], item.pts[k][1]);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // --- GLOWING PEN TIPS (Invisible Artist Drawing) ---
+        ctx.save();
+        for (let p = 0; p < penTips.length; p++) {
+          const tip = penTips[p];
+          const x = tip.pt[0], y = tip.pt[1];
+
+          // Outer luminous aura
+          ctx.shadowBlur = 20;
+          ctx.shadowColor = tip.color;
+          ctx.fillStyle = tip.color;
+          ctx.globalAlpha = 0.75 * tip.opacity;
+          ctx.beginPath();
+          ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // White-hot tip
+          ctx.shadowBlur = 6;
+          ctx.shadowColor = '#FFFFFF';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.globalAlpha = 1.0 * tip.opacity;
+          ctx.beginPath();
+          ctx.arc(x, y, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // --- HEART COMPLETION SPARK & ANAMORPHIC BLOOM (7.8s to 8.4s) ---
+        if (elapsed >= 7.8 && elapsed <= 8.4) {
+          const sparkPhase = (elapsed - 7.8) / 0.6;
+          const sparkIntensity = Math.sin(Math.PI * sparkPhase);
+          const cx = 536, cy = 1004;
+
+          ctx.save();
+          // Horizontal anamorphic streak
+          const streakLen = 180 * sparkIntensity;
+          ctx.strokeStyle = 'rgba(255, 230, 250, ' + (0.90 * sparkIntensity) + ')';
+          ctx.shadowBlur = 18;
+          ctx.shadowColor = '#FF4FD8';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(cx - streakLen, cy);
+          ctx.lineTo(cx + streakLen, cy);
+          ctx.stroke();
+
+          // Radiant celestial star
+          ctx.shadowBlur = 28 * sparkIntensity;
+          ctx.shadowColor = '#FFFFFF';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.globalAlpha = sparkIntensity;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 7 * sparkIntensity, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        requestAnimationFrame(drawFrame);
+      }
+
+      // Interactivity: Click to restart
+      window.addEventListener('click', () => {
+        startTime = performance.now();
+      });
+
+      // Spacebar to restart, F for fullscreen
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') {
+          startTime = performance.now();
+        } else if (e.code === 'KeyF') {
+          if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen();
+          } else {
+            document.exitFullscreen();
+          }
+        }
+      });
+
+      requestAnimationFrame(drawFrame);
+    })();
+  </script>
+</body>
+</html>
